@@ -1,6 +1,14 @@
 Changelog
 =============
 
+Next release
+------------------------
+
+- Remove the ``pluggy`` dependency. Plugins are now loaded directly from their
+  entry points with ``importlib.metadata``. The ``HookspecMarker`` and
+  ``HookimplMarker`` decorators are kept as no-op decorators so existing plugins
+  keep importing. This fixes an import error with ``pluggy`` 1.7.0 and later.
+
 v32.0.0 - 2023-05-02
 ------------------------
 
