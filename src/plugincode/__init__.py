@@ -9,11 +9,13 @@
 from collections import defaultdict
 import sys
 
+try:
+    from importlib.metadata import entry_points
+except ImportError:  # Python 3.7
+    from importlib_metadata import entry_points
+
 import click
 from click.types import BoolParamType
-from pluggy import HookimplMarker
-from pluggy import HookspecMarker
-from pluggy import PluginManager as PluggyPluginManager
 
 from commoncode import cliutils
 
@@ -38,6 +40,55 @@ if TRACE:
 
 class PlugincodeError(Exception):
     """Base exception for plugincode errors"""
+
+
+class _HookMarker(object):
+    """
+    A no-op decorator kept so that plugins written with the former pluggy based
+    hook markers keep working. It returns the decorated object unchanged.
+    """
+
+    def __init__(self, project_name):
+        self.project_name = project_name
+
+    def __call__(self, function=None, **kwargs):
+        if function is not None:
+            return function
+        return lambda decorated: decorated
+
+
+class HookspecMarker(_HookMarker):
+    """No-op replacement for pluggy.HookspecMarker."""
+
+
+class HookimplMarker(_HookMarker):
+    """No-op replacement for pluggy.HookimplMarker."""
+
+
+def get_entrypoint_group(group):
+    """
+    Return a list of entry points for a `group` name.
+    """
+    try:
+        return list(entry_points(group=group))
+    except TypeError:
+        # Python 3.8 and 3.9 return a mapping of {group: entry points}
+        return list(entry_points().get(group, []))
+
+
+def load_entrypoint_classes(group):
+    """
+    Return a list of (name, loaded object) tuples for each entry point in the
+    `group` entry point group. The first entry point registered for a name wins
+    and later ones with the same name are skipped. Raise an ImportError if an
+    entry point cannot be loaded.
+    """
+    loaded = {}
+    for entry_point in get_entrypoint_group(group):
+        if entry_point.name in loaded:
+            continue
+        loaded[entry_point.name] = entry_point.load()
+    return list(loaded.items())
 
 
 class BasePlugin(object):
@@ -173,13 +224,11 @@ class PluginManager(object):
         qualified Python module name `module_qname` with plugins loaded from the
         setuptools `entrypoint` that must subclass `plugin_base_class`.
         """
-        self.manager = PluggyPluginManager(project_name=stage)
         self.managers[stage] = self
 
         self.stage = stage
         self.entrypoint = entrypoint
         self.plugin_base_class = plugin_base_class
-        self.manager.add_hookspecs(sys.modules[module_qname])
 
         # set to True once this manager is initialized by running its setup()
         self.initialized = False
@@ -218,17 +267,12 @@ class PluginManager(object):
         if self.initialized:
             return
 
-        entrypoint = self.entrypoint
-        try:
-            self.manager.load_setuptools_entrypoints(entrypoint)
-        except ImportError as e:
-            raise e
         stage = self.stage
 
         plugin_options = []
         plugin_classes = []
         required_plugins = set()
-        for name, plugin_class in self.manager.list_name_plugin():
+        for name, plugin_class in load_entrypoint_classes(self.entrypoint):
 
             if not issubclass(plugin_class, self.plugin_base_class):
                 qname = "%(stage)s:%(name)s" % locals()
